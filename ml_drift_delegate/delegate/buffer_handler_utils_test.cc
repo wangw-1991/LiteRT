@@ -71,6 +71,88 @@ TEST(BufferHandlerUtilsTest, CreateTensorDescriptorRank4Float16) {
               Eq(::ml_drift::TensorStorageType::kBuffer));
 }
 
+TEST(BufferHandlerUtilsTest, CreateTensorDescriptorRank5UnitDepthFloat16) {
+  LiteRtRankedTensorType tensor_type;
+  tensor_type.layout.rank = 5;
+  const int dims[] = {2, 1, 4, 1, 3};
+  for (int i = 0; i < 5; ++i) tensor_type.layout.dimensions[i] = dims[i];
+  tensor_type.element_type = kLiteRtElementTypeFloat16;
+
+  auto desc = CreateTensorDescriptor(
+      tensor_type, kLiteRtTensorBufferTypeWebGpuBufferFp16);
+  ASSERT_TRUE(desc.ok()) << desc.status();
+  EXPECT_THAT(desc->GetDataType(), Eq(::ml_drift::DataType::kFloat16));
+  EXPECT_THAT(desc->GetBHWDCShape(), Eq(::ml_drift::BHWDC(2, 1, 4, 1, 3)));
+  EXPECT_THAT(desc->GetLayout(), Eq(::ml_drift::Layout::kBHWC));
+}
+
+// Only WebGPU buffer types support rank 5; other backends keep rejecting it.
+TEST(BufferHandlerUtilsTest, CreateTensorDescriptorRank5RejectedForOpenCl) {
+  LiteRtRankedTensorType tensor_type;
+  tensor_type.layout.rank = 5;
+  const int dims[] = {2, 1, 4, 1, 3};
+  for (int i = 0; i < 5; ++i) tensor_type.layout.dimensions[i] = dims[i];
+  tensor_type.element_type = kLiteRtElementTypeFloat16;
+
+  EXPECT_FALSE(CreateTensorDescriptor(
+                   tensor_type, kLiteRtTensorBufferTypeOpenClBufferFp16)
+                   .ok());
+  EXPECT_FALSE(CreateTensorDescriptor(tensor_type,
+                                      kLiteRtTensorBufferTypeOpenClTexture)
+                   .ok());
+}
+
+TEST(BufferHandlerUtilsTest, CreateTensorDescriptorRank5WithDepth) {
+  LiteRtRankedTensorType tensor_type;
+  tensor_type.layout.rank = 5;
+  const int dims[] = {2, 3, 4, 5, 6};
+  for (int i = 0; i < 5; ++i) tensor_type.layout.dimensions[i] = dims[i];
+  tensor_type.element_type = kLiteRtElementTypeFloat32;
+
+  auto desc =
+      CreateTensorDescriptor(tensor_type, kLiteRtTensorBufferTypeWebGpuBuffer);
+  ASSERT_TRUE(desc.ok()) << desc.status();
+  EXPECT_THAT(desc->GetBHWDCShape(), Eq(::ml_drift::BHWDC(2, 3, 4, 5, 6)));
+  EXPECT_THAT(desc->GetLayout(), Eq(::ml_drift::Layout::kBHWDC));
+}
+
+TEST(BufferHandlerUtilsTest, CreateTensorDescriptorRank6IsRejected) {
+  LiteRtRankedTensorType tensor_type;
+  tensor_type.layout.rank = 6;
+  for (int i = 0; i < 6; ++i) tensor_type.layout.dimensions[i] = 2;
+  tensor_type.element_type = kLiteRtElementTypeFloat32;
+  EXPECT_FALSE(CreateTensorDescriptor(tensor_type,
+                                      kLiteRtTensorBufferTypeWebGpuBuffer)
+                   .ok());
+}
+
+TEST(BufferHandlerUtilsTest, CreateBhwdcTensorDescriptorPicksLayout) {
+  struct Case {
+    ::ml_drift::BHWDC shape;
+    ::ml_drift::Layout layout;
+  };
+  const Case cases[] = {
+      {::ml_drift::BHWDC(1, 2, 3, 1, 4), ::ml_drift::Layout::kHWC},
+      {::ml_drift::BHWDC(2, 2, 3, 1, 4), ::ml_drift::Layout::kBHWC},
+      {::ml_drift::BHWDC(1, 2, 3, 5, 4), ::ml_drift::Layout::kHWDC},
+      {::ml_drift::BHWDC(2, 2, 3, 5, 4), ::ml_drift::Layout::kBHWDC},
+      // The shape of the WebNN `abs float16 5D tensor` test: unit depth.
+      {::ml_drift::BHWDC(2, 1, 4, 1, 3), ::ml_drift::Layout::kBHWC},
+      // The shape of the WebNN `add float16 5D tensors` test: real depth.
+      {::ml_drift::BHWDC(2, 2, 1, 2, 3), ::ml_drift::Layout::kBHWDC},
+  };
+  for (const Case& c : cases) {
+    const auto desc = CreateBhwdcTensorDescriptor(
+        ::ml_drift::DataType::kFloat16, ::ml_drift::TensorStorageType::kBuffer,
+        c.shape);
+    EXPECT_THAT(desc.GetLayout(), Eq(c.layout));
+    EXPECT_THAT(desc.GetBHWDCShape(), Eq(c.shape));
+    EXPECT_THAT(desc.GetDataType(), Eq(::ml_drift::DataType::kFloat16));
+    EXPECT_THAT(desc.GetStorageType(),
+                Eq(::ml_drift::TensorStorageType::kBuffer));
+  }
+}
+
 TEST(BufferHandlerUtilsTest, CreateTensorDescriptorRank1Dim0Scalar) {
   LiteRtRankedTensorType tensor_type;
   tensor_type.layout.rank = 1;

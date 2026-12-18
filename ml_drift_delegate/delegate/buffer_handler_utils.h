@@ -18,14 +18,25 @@
 #include <cstddef>
 
 #include "absl/status/statusor.h"  // from @com_google_absl
+#include "ml_drift/common/data_type.h"  // from @ml_drift
+#include "ml_drift/common/shape.h"  // from @ml_drift
 #include "ml_drift/common/task/tensor_desc.h"  // from @ml_drift
 #include "litert/c/litert_model_types.h"
 #include "litert/c/litert_tensor_buffer_types.h"
 
 namespace litert::ml_drift {
 
+// Creates a tensor descriptor for `shape` whose layout follows
+// IrModel::add_tensor: the batch/depth axes are only present when their extent
+// is greater than 1 (HWC, BHWC, HWDC or BHWDC), so the descriptor matches the
+// IR tensor it is bound to.
+::ml_drift::TensorDescriptor CreateBhwdcTensorDescriptor(
+    ::ml_drift::DataType data_type, ::ml_drift::TensorStorageType storage_type,
+    const ::ml_drift::BHWDC& shape);
+
 // Creates a ML Drift tensor descriptor from the given LiteRT tensor type and
-// buffer type.
+// buffer type. Rank-5 tensors are only supported for WebGPU buffer types; all
+// other backends support ranks 0-4.
 absl::StatusOr<::ml_drift::TensorDescriptor> CreateTensorDescriptor(
     const LiteRtRankedTensorType& tensor_type,
     LiteRtTensorBufferType buffer_type);

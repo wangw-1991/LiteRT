@@ -31,35 +31,64 @@
 
 namespace litert::ml_drift {
 
+::ml_drift::TensorDescriptor CreateBhwdcTensorDescriptor(
+    ::ml_drift::DataType data_type, ::ml_drift::TensorStorageType storage_type,
+    const ::ml_drift::BHWDC& shape) {
+  ::ml_drift::Layout layout;
+  if (shape.b > 1 && shape.d > 1) {
+    layout = ::ml_drift::Layout::kBHWDC;
+  } else if (shape.b > 1) {
+    layout = ::ml_drift::Layout::kBHWC;
+  } else if (shape.d > 1) {
+    layout = ::ml_drift::Layout::kHWDC;
+  } else {
+    layout = ::ml_drift::Layout::kHWC;
+  }
+  ::ml_drift::TensorDescriptor tensor_desc(data_type, storage_type, layout);
+  tensor_desc.SetBHWDCShape(shape);
+  return tensor_desc;
+}
+
 absl::StatusOr<::ml_drift::TensorDescriptor> CreateTensorDescriptor(
     const LiteRtRankedTensorType& tensor_type,
     LiteRtTensorBufferType buffer_type) {
-  ::ml_drift::BHWC shape;
+  ::ml_drift::BHWDC shape;
   switch (tensor_type.layout.rank) {
     case 0:
-      shape = ::ml_drift::BHWC(1, 1, 1, 1);
+      shape = ::ml_drift::BHWDC(1, 1, 1, 1, 1);
       break;
     case 1:
       if (tensor_type.layout.dimensions[0] == 0) {
         // Special temporary scalar buffer (rank 1, dim 0).
-        shape = ::ml_drift::BHWC(1, 1, 1, 1);
+        shape = ::ml_drift::BHWDC(1, 1, 1, 1, 1);
       } else {
-        shape = ::ml_drift::BHWC(tensor_type.layout.dimensions[0], 1, 1, 1);
+        shape = ::ml_drift::BHWDC(tensor_type.layout.dimensions[0], 1, 1, 1, 1);
       }
       break;
     case 2:
-      shape = ::ml_drift::BHWC(tensor_type.layout.dimensions[0], 1, 1,
-                               tensor_type.layout.dimensions[1]);
+      shape = ::ml_drift::BHWDC(tensor_type.layout.dimensions[0], 1, 1, 1,
+                                tensor_type.layout.dimensions[1]);
       break;
     case 3:
-      shape = ::ml_drift::BHWC(tensor_type.layout.dimensions[0], 1,
-                               tensor_type.layout.dimensions[1],
-                               tensor_type.layout.dimensions[2]);
+      shape = ::ml_drift::BHWDC(tensor_type.layout.dimensions[0], 1,
+                                tensor_type.layout.dimensions[1], 1,
+                                tensor_type.layout.dimensions[2]);
       break;
     case 4:
-      shape = ::ml_drift::BHWC(
+      shape = ::ml_drift::BHWDC(
           tensor_type.layout.dimensions[0], tensor_type.layout.dimensions[1],
-          tensor_type.layout.dimensions[2], tensor_type.layout.dimensions[3]);
+          tensor_type.layout.dimensions[2], 1,
+          tensor_type.layout.dimensions[3]);
+      break;
+    case 5:
+      if (!IsWebGpuMemory(buffer_type)) {
+        return absl::InvalidArgumentError(
+            "Rank 5 tensor is not supported by this backend.");
+      }
+      shape = ::ml_drift::BHWDC(
+          tensor_type.layout.dimensions[0], tensor_type.layout.dimensions[1],
+          tensor_type.layout.dimensions[2], tensor_type.layout.dimensions[3],
+          tensor_type.layout.dimensions[4]);
       break;
     default:
       return absl::InvalidArgumentError(absl::StrCat(
@@ -109,7 +138,8 @@ absl::StatusOr<::ml_drift::TensorDescriptor> CreateTensorDescriptor(
         return absl::InvalidArgumentError(
             "4-bit tensors only support GPU buffer storage.");
       }
-      if (shape.b < 0 || shape.h < 0 || shape.w < 0 || shape.c < 0) {
+      if (shape.b < 0 || shape.h < 0 || shape.w < 0 || shape.d < 0 ||
+          shape.c < 0) {
         return absl::InvalidArgumentError(
             "4-bit tensors require non-negative static dimensions.");
       }
@@ -117,9 +147,10 @@ absl::StatusOr<::ml_drift::TensorDescriptor> CreateTensorDescriptor(
           static_cast<uint64_t>(std::numeric_limits<int>::max() - 3);
       constexpr uint64_t kMaxElements = kMaxPackedBytes * 2;
       uint64_t num_elements = 0;
-      if (shape.b != 0 && shape.h != 0 && shape.w != 0 && shape.c != 0) {
+      if (shape.b != 0 && shape.h != 0 && shape.w != 0 && shape.d != 0 &&
+          shape.c != 0) {
         num_elements = 1;
-        const int dims[] = {shape.b, shape.h, shape.w, shape.c};
+        const int dims[] = {shape.b, shape.h, shape.w, shape.d, shape.c};
         for (const int dim : dims) {
           const uint64_t dim_u64 = static_cast<uint64_t>(dim);
           if (dim_u64 > kMaxElements / num_elements) {
@@ -156,13 +187,7 @@ absl::StatusOr<::ml_drift::TensorDescriptor> CreateTensorDescriptor(
     return absl::InvalidArgumentError("Unsupported buffer type.");
   }
 
-  if (shape.b == 1) {
-    return ::ml_drift::CreateHwcTensorDescriptor(
-        data_type, storage_type, ::ml_drift::HWC(shape.h, shape.w, shape.c));
-  }
-  return ::ml_drift::CreateBhwcTensorDescriptor(
-      data_type, storage_type,
-      ::ml_drift::BHWC(shape.b, shape.h, shape.w, shape.c));
+  return CreateBhwdcTensorDescriptor(data_type, storage_type, shape);
 }
 
 void ConvertDataToDescriptor(void* host_memory,

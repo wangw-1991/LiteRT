@@ -46,22 +46,23 @@
 #include "litert/c/litert_tensor_buffer_types.h"
 #include "litert/cc/litert_expected.h"
 #include "litert/cc/litert_macros.h"
+#include "ml_drift_delegate/delegate/buffer_handler_utils.h"
 #include "ml_drift_delegate/delegate/delegate_kernel.h"
 #include "ml_drift_delegate/delegate/delegate_options.h"
 #include "ml_drift_delegate/delegate/gpu_backend.h"
+#include "ml_drift_delegate/tflite/ir_model_builder_helper.h"
 #include "ml_drift_delegate/tflite/model_builder_helper.h"
 #include "tflite/core/c/common.h"
 
 namespace litert::ml_drift {
 namespace {
 
-// Builds a TensorDescriptor from an already-resolved BHWC shape and data type.
-// If the batch size is 1 the tensor is created as HWC, otherwise as BHWC. The
-// caller resolves the shape/dtype from the appropriate source (the GraphFloat32
-// Value for the GF32 path, or the TfLiteTensor for the IrModel path); see
-// ProcessTensor.
+// Builds a TensorDescriptor from an already-resolved BHWDC shape and data type
+// (layout: see CreateBhwdcTensorDescriptor). The caller resolves the
+// shape/dtype from the appropriate source (the GraphFloat32 Value for the GF32
+// path, or the TfLiteTensor for the IrModel path); see ProcessTensor.
 absl::StatusOr<::ml_drift::TensorDescriptor> CreateTensorDescriptor(
-    const ::ml_drift::GpuInfo& gpu_info, ::ml_drift::BHWC shape,
+    const ::ml_drift::GpuInfo& gpu_info, const ::ml_drift::BHWDC& shape,
     ::ml_drift::DataType data_type,
     ::ml_drift::CalculationsPrecision calculation_precision,
     ::ml_drift::TensorStorageType storage_type,
@@ -70,16 +71,10 @@ absl::StatusOr<::ml_drift::TensorDescriptor> CreateTensorDescriptor(
     data_type = DeduceDataTypeFromPrecision(calculation_precision);
   }
 
-  auto tensor_desc =
-      (shape.b == 1)
-          ? ::ml_drift::CreateHwcTensorDescriptor(
-                data_type, storage_type,
-                ::ml_drift::HWC(shape.h, shape.w, shape.c))
-          : ::ml_drift::CreateBhwcTensorDescriptor(
-                data_type, storage_type,
-                ::ml_drift::BHWC(shape.b, shape.h, shape.w, shape.c));
+  ::ml_drift::TensorDescriptor tensor_desc =
+      CreateBhwdcTensorDescriptor(data_type, storage_type, shape);
   ABSL_RETURN_IF_ERROR(tensor_desc.UpdateToSupportedStorageType(
-      gpu_info, tensor_desc.GetBHWCShape()));
+      gpu_info, tensor_desc.GetBHWDCShape()));
   return tensor_desc;
 }
 
@@ -445,18 +440,26 @@ absl::Status DelegateKernelLiteRt::ProcessTensor(
     if (no_external_tensor_mode) {
       external_tensor_ids_.insert(value_id);
     }
-    // Resolve the tensor's shape/dtype from its source. The GraphFloat32 path
-    // supplies the graph's inferred Value shape (graph_tensor_ref != nullptr);
-    // the IrModel path has no GraphFloat32 Value objects, so it derives the
-    // same descriptor from the TfLiteTensor -- i.e. it mimics GraphFloat32
-    // using the best shape source available.
-    ::ml_drift::BHWC shape;
+    // Resolve the tensor's shape/dtype. Callers normally supply a BHWC
+    // reference (graph_tensor_ref != nullptr): the graph's inferred Value shape
+    // for GraphFloat32, or the IR tensor's shape for the IrModel path. Without
+    // one, the shape is derived from the TfLiteTensor. Rank-5 tensors always
+    // take their shape from the TfLiteTensor since BHWC drops the depth axis.
+    ::ml_drift::BHWDC shape;
     ::ml_drift::DataType data_type;
     if (graph_tensor_ref != nullptr) {
-      shape = graph_tensor_ref->shape;
       data_type = graph_tensor_ref->type;
+      if (tflite_tensor->dims->size == 5) {
+        // The refs are BHWC (the IrModel path builds them with
+        // GetBHWCShape()), which drops the depth axis of rank-5 tensors, so
+        // take the full shape from the TfLiteTensor.
+        shape = ::litert::ml_drift::ir::ExtractTensorShape(tflite_tensor->dims);
+      } else {
+        const ::ml_drift::BHWC& bhwc = graph_tensor_ref->shape;
+        shape = ::ml_drift::BHWDC(bhwc.b, bhwc.h, bhwc.w, 1, bhwc.c);
+      }
     } else {
-      shape = ::litert::ml_drift::ExtractTensorShape(tflite_tensor);
+      shape = ::litert::ml_drift::ir::ExtractTensorShape(tflite_tensor->dims);
       data_type = ::litert::ml_drift::ToDataType(tflite_tensor->type);
     }
     bool preserve_f32 = proc_context.preserved_fp32_values.contains(value_id);

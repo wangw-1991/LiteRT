@@ -897,6 +897,7 @@ cc_library(
     hdrs = ["delegate_kernel_litert.h"],
     copts = litert_metal_opts(),
     deps = [
+        ":buffer_handler_utils",
         ":delegate_kernel",
         ":delegate_options",
         ":gpu_backend",
@@ -907,6 +908,7 @@ cc_library(
         "//litert/c/options:litert_gpu_options",
         "//litert/cc:litert_expected",
         "//litert/cc:litert_macros",
+        "//ml_drift_delegate/tflite:ir_model_builder_helper",
         "//ml_drift_delegate/tflite:model_builder_helper",
         "//tflite/c:c_api_types",
         "//tflite/core/c:private_common",

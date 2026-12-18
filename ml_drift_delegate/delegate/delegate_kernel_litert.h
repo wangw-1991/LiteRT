@@ -142,9 +142,10 @@ class DelegateKernelLiteRt : public DelegateKernel {
   // External tensors are computed from input_ids_/input_indices_ and
   // output_ids_/output_indices_.
   //
-  // GraphFloat32 callers pass the graph's canonical BHWC shapes via
-  // input_tensor_refs/output_tensor_refs; the IrModel path passes empty vectors
-  // and shapes are derived from the TfLiteTensor. See ProcessTensor().
+  // Both the GraphFloat32 and IrModel paths pass BHWC shapes via
+  // input_tensor_refs/output_tensor_refs. BHWC cannot represent the depth axis
+  // of rank-5 tensors, so ProcessTensor() re-derives the shape from the
+  // TfLiteTensor for those.
   absl::Status UpdateCreateInfoWithExternalTensors(
       TfLiteContext* context, ::ml_drift::CreateGpuModelInfo& create_info,
       const std::vector<::ml_drift::TensorRef<::ml_drift::BHWC>>&
